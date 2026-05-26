@@ -168,6 +168,14 @@ mise run my-bash-task
 MISE_BASH_PATH = "C:/tools/msys64/usr/bin/bash.exe"
 ```
 
+### `mise activate bash` breaks the shell on Git Bash / MSYS2 (Windows)
+
+`eval "$(mise activate bash)"` is supported directly on Git Bash / MSYS2.
+On Windows, mise emits PATH in Git Bash form (`/c/...:/d/...`) when activating
+bash, so no external wrapper or `cygpath` post-processing is required. If you
+are still pinning a third-party wrapper that converts PATH after activation,
+you can drop it on mise versions that include this change.
+
 ## mise isn't working when calling from tmux or another shell initialization script
 
 `mise activate` will not update PATH until the shell prompt is displayed. So if you need to access a

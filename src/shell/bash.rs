@@ -12,6 +12,22 @@ pub struct Bash {}
 
 impl Bash {}
 
+/// On Windows, convert a Windows-style PATH value (`;`-separated, `C:\...`) into
+/// the Git Bash / MSYS Unix-style form (`:`-separated, `/c/...`) before emitting
+/// it via `export`. Without this, `eval "$(mise activate bash)"` inside Git Bash
+/// breaks the session because bash treats `;` as a command separator.
+///
+/// Mirrors the conversion already applied to PATH when mise spawns a POSIX shell
+/// for tasks (`task_executor::maybe_convert_env_for_msys_shell`).
+#[cfg(windows)]
+fn unixify_if_path<'a>(k: &str, v: &'a str) -> std::borrow::Cow<'a, str> {
+    if k.eq_ignore_ascii_case("PATH") && (v.contains(';') || v.contains('\\')) {
+        std::borrow::Cow::Owned(crate::path::windows_path_list_to_unix(v))
+    } else {
+        std::borrow::Cow::Borrowed(v)
+    }
+}
+
 fn render_template(template: &str, replacements: &[(&str, &str)]) -> String {
     let mut out = template.to_owned();
     for (needle, value) in replacements {
@@ -80,12 +96,20 @@ impl Shell for Bash {
     }
 
     fn set_env(&self, k: &str, v: &str) -> String {
+        #[cfg(windows)]
+        let converted = unixify_if_path(k, v);
+        #[cfg(windows)]
+        let v: &str = &converted;
         let k = shell_escape::unix::escape(k.into());
         let v = shell_escape::unix::escape(v.into());
         format!("export {k}={v}\n")
     }
 
     fn prepend_env(&self, k: &str, v: &str) -> String {
+        #[cfg(windows)]
+        let converted = unixify_if_path(k, v);
+        #[cfg(windows)]
+        let v: &str = &converted;
         format!("export {k}=\"{v}:${k}\"\n")
     }
 
@@ -159,5 +183,44 @@ mod tests {
     fn test_deactivate() {
         let deactivate = Bash::default().deactivate();
         assert_snapshot!(replace_path(&deactivate));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_set_env_path_converts_windows_to_unix() {
+        let out = Bash::default().set_env("PATH", r"C:\Users\me\bin;D:\tools");
+        assert_eq!(out, "export PATH='/c/Users/me/bin:/d/tools'\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_set_env_non_path_unchanged() {
+        let out = Bash::default().set_env("FOO", r"C:\bar");
+        assert_eq!(out, "export FOO='C:\\bar'\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_prepend_env_path_converts() {
+        let out = Bash::default()
+            .prepend_env("PATH", r"C:\Users\me\.local\share\mise\shims");
+        assert_eq!(
+            out,
+            "export PATH=\"/c/Users/me/.local/share/mise/shims:$PATH\"\n"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_prepend_env_already_unix_noop() {
+        let out = Bash::default().prepend_env("PATH", "/c/foo");
+        assert_eq!(out, "export PATH=\"/c/foo:$PATH\"\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_set_env_path_case_insensitive_key() {
+        let out = Bash::default().set_env("Path", r"C:\bin");
+        assert_eq!(out, "export Path='/c/bin'\n");
     }
 }
